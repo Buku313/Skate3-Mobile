@@ -6,25 +6,22 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 /** Installs character files that are intentionally shipped inside the APK. */
 final class BundledMods {
-    private static final String SEIYU_VERSION = "1.0.0-bundled.1";
-    private static final String SEIYU_MODEL_ASSET = "mods/seiyu/base.obj";
-    private static final String SEIYU_TEXTURE_ASSET = "mods/seiyu/texture_diffuse.png";
-    private static final long SEIYU_MODEL_SIZE = 920451L;
-    private static final long SEIYU_TEXTURE_SIZE = 2156122L;
-    private static final String SEIYU_MODEL_SHA256 =
-        "a2c2ea56e2136d68cd1b65b07a77d263976100f5638e104c2082a3bb150435fb";
-    private static final String SEIYU_TEXTURE_SHA256 =
-        "aaae6cb98b9819ef2a032808945bfabdbb908947c3ee2f01354861138567ef52";
+    private static final String SEIYU_VERSION = "2.0.0-rayman.1";
+    private static final String[] FILES = {"base.obj", "base.skin", "texture_diffuse.png"};
+    private static final long[] SIZES = {194575L, 88000L, 3640247L};
+    private static final String[] HASHES = {
+        "668802273503650ba1edc1b201410e13030b4fd1fe3bf28c7794e0e6b485e8c5",
+        "734d91a5ebd49ff7c628f1c71bfa0acb6129a1fafe4d9bf6761a9233eebc1557",
+        "c813b41305bd4f461503d095c890300a59e56cf9f87a2657456f5586eb843ae4"
+    };
     private static final String VERSION_MARKER = ".bundled-seiyu-version";
 
     private BundledMods() {}
@@ -38,37 +35,51 @@ final class BundledMods {
                         .trim().equals(SEIYU_VERSION)) {
                 return false;
             }
-            return verified(target.resolve("base.obj"), SEIYU_MODEL_SIZE,
-                            SEIYU_MODEL_SHA256) &&
-                   verified(target.resolve("texture_diffuse.png"), SEIYU_TEXTURE_SIZE,
-                            SEIYU_TEXTURE_SHA256);
+            for (int i = 0; i < FILES.length; i++) {
+                if (!verified(target.resolve(FILES[i]), SIZES[i], HASHES[i])) return false;
+            }
+            return true;
         } catch (IOException exception) {
             return false;
         }
     }
 
-    static void installSeiyu(Context context, Path gameRoot) throws IOException {
-        Path target = gameRoot.resolve("mods/penguin");
-        Files.createDirectories(target);
-        Path pendingModel = target.resolve(".base.obj.bundled-installing");
-        Path pendingTexture = target.resolve(".texture_diffuse.png.bundled-installing");
-        Path pendingMarker = target.resolve(".bundled-seiyu-version.installing");
+    static synchronized void installSeiyu(Context context, Path gameRoot) throws IOException {
+        if (isSeiyuReady(gameRoot)) return;
+        Path mods = gameRoot.resolve("mods");
+        Files.createDirectories(mods);
+        Path target = mods.resolve("penguin");
+        Path staging = Files.createTempDirectory(mods, ".seiyu-rayman-install-");
+        Path backup = null;
+        boolean published = false;
         try {
-            copyVerified(context, SEIYU_MODEL_ASSET, pendingModel,
-                         SEIYU_MODEL_SIZE, SEIYU_MODEL_SHA256);
-            copyVerified(context, SEIYU_TEXTURE_ASSET, pendingTexture,
-                         SEIYU_TEXTURE_SIZE, SEIYU_TEXTURE_SHA256);
-            Files.write(pendingMarker,
+            for (int i = 0; i < FILES.length; i++) {
+                copyVerified(context, "mods/seiyu/" + FILES[i], staging.resolve(FILES[i]),
+                             SIZES[i], HASHES[i]);
+            }
+            Files.write(staging.resolve(VERSION_MARKER),
                         (SEIYU_VERSION + "\n").getBytes(StandardCharsets.UTF_8),
-                        StandardOpenOption.CREATE,
-                        StandardOpenOption.TRUNCATE_EXISTING);
-            replace(pendingModel, target.resolve("base.obj"));
-            replace(pendingTexture, target.resolve("texture_diffuse.png"));
-            replace(pendingMarker, target.resolve(VERSION_MARKER));
+                        StandardOpenOption.CREATE_NEW);
+            // Keep the entire previous character (including custom files) recoverable.
+            // Publish a complete directory, never a mixture of old and new skin files.
+            if (Files.exists(target)) {
+                backup = Files.createTempDirectory(mods, "penguin-backup-");
+                Files.delete(backup);
+                Files.move(target, backup);
+            }
+            try {
+                Files.move(staging, target);
+                published = true;
+            } catch (IOException exception) {
+                if (backup != null) Files.move(backup, target);
+                throw exception;
+            }
         } finally {
-            Files.deleteIfExists(pendingModel);
-            Files.deleteIfExists(pendingTexture);
-            Files.deleteIfExists(pendingMarker);
+            if (!published) {
+                for (String name : FILES) Files.deleteIfExists(staging.resolve(name));
+                Files.deleteIfExists(staging.resolve(VERSION_MARKER));
+                Files.deleteIfExists(staging);
+            }
         }
         if (!isSeiyuReady(gameRoot)) {
             throw new IOException("The bundled Seiyu files did not pass final verification.");
@@ -124,15 +135,6 @@ final class BundledMods {
             return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException exception) {
             throw new IOException("SHA-256 is unavailable.", exception);
-        }
-    }
-
-    private static void replace(Path source, Path destination) throws IOException {
-        try {
-            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE,
-                       StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException exception) {
-            Files.move(source, destination, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

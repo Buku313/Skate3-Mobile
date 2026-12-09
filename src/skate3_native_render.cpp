@@ -6,6 +6,7 @@
 #include "native/skate3_native_lw.h"
 #include "native/skate3_native_palette.h"
 #include "skate3_mp.h"
+#include "skate3_fullmap.h"
 #include "skate3_crash_report.h"
 #include "skate3_image_watch.h"
 #include "skate3_native_scene.h"
@@ -882,6 +883,7 @@ extern "C" REX_FUNC(sub_82782818) {
   // Multiplayer: post-call the entity's +416 holds the tick's final
   // locomotion — the local-pose read point and network pump heartbeat.
   skate3::mp::OnSkaterTick(base, entity);
+  skate3::fullmap::OnSkaterTick(ctx, base);
 }
 
 // Skater-family virtual UBT+Pack driver (vtable slot +16): the remaining

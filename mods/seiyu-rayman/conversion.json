@@ -1,0 +1,32 @@
+{
+  "source": "/Users/buku/Developer/gmod-seiyu/source/Meshy_AI_Character_output.glb",
+  "source_sha256": "cc2464090a1c18cd80e1adad3bf074997b452f724eadd20b1fee28ea0f2d8ec1",
+  "vertices": 1402,
+  "triangles": 1156,
+  "bones": [
+    "Bone_000",
+    "Bone_001",
+    "Bone_003",
+    "Bone_002",
+    "Bone_011",
+    "Bone_010",
+    "Bone_013",
+    "Bone_012",
+    "Bone_015",
+    "Bone_014",
+    "Bone_006",
+    "Bone_005",
+    "Bone_004",
+    "Bone_009",
+    "Bone_008",
+    "Bone_007"
+  ],
+  "authored_influences_per_vertex": 8,
+  "rigid_components_per_control": [
+    7,
+    1,
+    1,
+    1,
+    1
+  ]
+}

@@ -1,0 +1,5 @@
+Source: https://github.com/Edynu/SK8-Engine-Dedicated
+Commit: 8c0f35559a976ad61ae56c7d9ba563a2b83fb9cf
+Imported dedicated-server sources and their header dependencies.
+Original project additions: MIT, see LICENSE-SK8-Engine.md.
+No retail data, generated game code, or assets included.

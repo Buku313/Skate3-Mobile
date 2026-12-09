@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.22)
+project(skate3_dedicated LANGUAGES CXX)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LUA REQUIRED IMPORTED_TARGET lua5.4)
+pkg_check_modules(HTTPLIB REQUIRED IMPORTED_TARGET cpp-httplib)
+find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
+file(GLOB SERVER_SOURCES CONFIGURE_DEPENDS upstream/tools/relay/*.cpp)
+add_executable(skate3_dedicated ${SERVER_SOURCES}
+  upstream/src/skate3_lua_admin_http.cpp upstream/src/skate3_lua_script_host.cpp)
+target_compile_features(skate3_dedicated PRIVATE cxx_std_23)
+target_include_directories(skate3_dedicated PRIVATE upstream/src upstream/tools/relay)
+target_link_libraries(skate3_dedicated PRIVATE PkgConfig::LUA PkgConfig::HTTPLIB Threads::Threads OpenSSL::SSL OpenSSL::Crypto)

@@ -34,6 +34,8 @@ public final class TouchControllerView extends View {
     private static final int Y = 0x8000;
     private static final String PREFS = "skate3_touch_controller";
     private static final String PREF_VISIBLE = "visible";
+    private static final String PREF_ENABLED = "enabled";
+    private static final String PREF_SIZE = "size_percent";
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -41,8 +43,10 @@ public final class TouchControllerView extends View {
     private final List<Control> controls = new ArrayList<>();
     private final SparseArray<Control> pointers = new SparseArray<>();
     private final SharedPreferences preferences;
+    private final TouchButtonArt art;
     private boolean controlsVisible;
     private RectF toggle = new RectF();
+    private final RectF toggleHit = new RectF();
     private float lastWidth;
     private float lastHeight;
 
@@ -50,6 +54,7 @@ public final class TouchControllerView extends View {
     private Stick rightStick;
     private Trigger leftTrigger;
     private Trigger rightTrigger;
+    private Trigger bothTriggers;
 
     public TouchControllerView(Context context) {
         super(context);
@@ -62,10 +67,40 @@ public final class TouchControllerView extends View {
         label.setTextAlign(Paint.Align.CENTER);
         label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        controlsVisible = preferences.contains(PREF_VISIBLE)
-            ? preferences.getBoolean(PREF_VISIBLE, true)
-            : !hasPhysicalController();
+        art = new TouchButtonArt(context);
+        controlsVisible = true; // Automatic visibility belongs to the Activity session.
     }
+
+    public static boolean isEnabled(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        // Existing explicit Off remains Off; old On becomes Automatic.
+        return prefs.getBoolean(PREF_ENABLED, true);
+    }
+
+    public static void setEnabled(Context context, boolean enabled) {
+        SharedPreferences.Editor editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_ENABLED, enabled);
+        // Explicitly turning the pad on must recover an earlier in-game Hide.
+        if (enabled) editor.putBoolean(PREF_VISIBLE, true);
+        editor.apply();
+    }
+
+    public static boolean followsPhysicalController(Context context) {
+        return isEnabled(context);
+    }
+
+    public static int sizePercent(Context context) {
+        return Math.max(70, Math.min(130, context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt(PREF_SIZE, 100)));
+    }
+
+    public static void setSizePercent(Context context, int percent) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(PREF_SIZE, Math.max(70, Math.min(130, percent))).apply();
+    }
+
+    public boolean areControlsVisible() { return controlsVisible; }
+    public void reveal() { setControlsVisible(true); }
 
     public void clearInput() {
         for (Control control : controls) control.release();
@@ -99,10 +134,13 @@ public final class TouchControllerView extends View {
     }
 
     private void buildControls(float width, float height) {
+        // Size changes must not leave pointers attached to the old controls.
+        for (Control control : controls) control.release();
+        pointers.clear();
         lastWidth = width;
         lastHeight = height;
         controls.clear();
-        float unit = Math.min(width / 16f, height / 9f);
+        float unit = Math.min(width / 16f, height / 9f) * sizePercent(getContext()) / 100f;
         float stickRadius = unit * 0.78f;
         float buttonRadius = unit * 0.38f;
 
@@ -130,6 +168,9 @@ public final class TouchControllerView extends View {
         controls.add(new RectButton("LB", width * .20f, height * .10f, shoulderW, shoulderH, LB));
         controls.add(new RectButton("RB", width * .80f, height * .10f, shoulderW, shoulderH, RB));
         controls.add(rightTrigger);
+        bothTriggers = new Trigger("LT+RT", width * .50f, height * .59f,
+                                   unit * 1.4f, unit * .9f, false);
+        controls.add(bothTriggers);
 
         controls.add(new RectButton("BACK", width * .44f, height * .79f,
                                     unit * .82f, unit * .45f, BACK));
@@ -140,10 +181,15 @@ public final class TouchControllerView extends View {
         controls.add(new ButtonControl("R3", width * .73f, height * .48f,
                                        buttonRadius * .82f, R3));
 
-        float toggleWidth = controlsVisible ? unit * 1.05f : unit * 1.35f;
+        float toggleWidth = controlsVisible ? unit * 1.05f : unit * .62f;
+        float toggleHeight = controlsVisible ? unit * .46f : unit * .34f;
         float toggleTop = Math.max(dp(18), height * .035f);
         toggle.set(width * .5f - toggleWidth * .5f, toggleTop,
-                   width * .5f + toggleWidth * .5f, toggleTop + unit * .46f);
+                   width * .5f + toggleWidth * .5f, toggleTop + toggleHeight);
+        float hitWidth = Math.max(dp(48), toggle.width());
+        float hitHeight = Math.max(dp(48), toggle.height());
+        toggleHit.set(toggle.centerX() - hitWidth / 2, Math.max(0, toggle.centerY() - hitHeight / 2),
+                      toggle.centerX() + hitWidth / 2, Math.max(0, toggle.centerY() - hitHeight / 2) + hitHeight);
         sendState();
         invalidate();
     }
@@ -157,12 +203,14 @@ public final class TouchControllerView extends View {
     }
 
     private void drawToggle(Canvas canvas) {
-        fill.setColor(Color.argb(175, 15, 15, 18));
-        stroke.setColor(Color.argb(220, 255, 112, 28));
+        int fillAlpha = controlsVisible ? 175 : 95;
+        int strokeAlpha = controlsVisible ? 220 : 120;
+        fill.setColor(Color.argb(fillAlpha, 15, 15, 18));
+        stroke.setColor(Color.argb(strokeAlpha, 255, 112, 28));
         canvas.drawRoundRect(toggle, dp(9), dp(9), fill);
         canvas.drawRoundRect(toggle, dp(9), dp(9), stroke);
         drawLabel(canvas, controlsVisible ? "HIDE" : "TOUCH", toggle.centerX(),
-                  toggle.centerY(), dp(11));
+                  toggle.centerY(), controlsVisible ? dp(11) : dp(8));
     }
 
     @Override
@@ -174,7 +222,7 @@ public final class TouchControllerView extends View {
         float y = event.getY(index);
 
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            if (toggle.contains(x, y)) {
+            if (toggleHit.contains(x, y)) {
                 setControlsVisible(!controlsVisible);
                 return true;
             }
@@ -248,11 +296,11 @@ public final class TouchControllerView extends View {
             leftStick == null ? 0 : leftStick.yValue,
             rightStick == null ? 0 : rightStick.xValue,
             rightStick == null ? 0 : rightStick.yValue,
-            leftTrigger != null && leftTrigger.inUse ? 1 : 0,
-            rightTrigger != null && rightTrigger.inUse ? 1 : 0);
+            (leftTrigger != null && leftTrigger.inUse) || (bothTriggers != null && bothTriggers.inUse) ? 1 : 0,
+            (rightTrigger != null && rightTrigger.inUse) || (bothTriggers != null && bothTriggers.inUse) ? 1 : 0);
     }
 
-    private boolean hasPhysicalController() {
+    public static boolean hasPhysicalController() {
         for (int deviceId : InputDevice.getDeviceIds()) {
             if (SDLControllerManager.isDeviceSDLJoystick(deviceId)) return true;
         }
@@ -285,7 +333,10 @@ public final class TouchControllerView extends View {
         int buttons() { return inUse ? mask : 0; }
         void draw(Canvas canvas) {
             drawCircle(canvas, x, y, radius, inUse);
-            drawLabel(canvas, text, x, y, radius * .72f);
+            if (!art.draw(canvas, text, x - radius * .8f, y - radius * .8f,
+                          x + radius * .8f, y + radius * .8f, inUse)) {
+                drawLabel(canvas, text, x, y, radius * .72f);
+            }
         }
     }
 
@@ -306,7 +357,15 @@ public final class TouchControllerView extends View {
             stroke.setColor(Color.argb(205, 255, 255, 255));
             canvas.drawRoundRect(bounds, dp(10), dp(10), fill);
             canvas.drawRoundRect(bounds, dp(10), dp(10), stroke);
-            drawLabel(canvas, text, bounds.centerX(), bounds.centerY(), dp(11));
+            float padding = Math.min(dp(3), bounds.height() * .08f);
+            float labelSpace = text.equals("START") ? bounds.height() * .34f : 0;
+            if (!art.draw(canvas, text, bounds.left + padding, bounds.top + padding,
+                          bounds.right - padding, bounds.bottom - padding - labelSpace, inUse)) {
+                drawLabel(canvas, text, bounds.centerX(), bounds.centerY(), dp(11));
+            } else if (labelSpace != 0) {
+                drawLabel(canvas, "START", bounds.centerX(), bounds.bottom - padding - labelSpace / 2,
+                          Math.min(dp(9), labelSpace * .9f));
+            }
         }
     }
 

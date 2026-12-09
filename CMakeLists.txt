@@ -281,6 +281,8 @@ set(SKATE3_COMMON_SOURCES
     src/skate3_draw_distance.cpp
     src/skate3_fov.cpp
     src/skate3_iso_installer.cpp
+    src/skate3_fullmap.cpp
+    src/skate3_online_gameplay.cpp
     src/skate3_mp.cpp
     src/skate3_penguin_mod.cpp
     src/native/skate3_native_diagnostics.cpp
@@ -444,3 +446,6 @@ if(MSVC)
 else()
     target_compile_options(skate3 PRIVATE -finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
+
+# Dedicated transport shares its validated admission envelope with the server.
+target_include_directories(skate3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/server/dedicated/upstream/src)

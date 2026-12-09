@@ -52,6 +52,21 @@ final class LauncherStrings {
         put("CLOSE", "FECHAR");
         put("READY TO SKATE", "PRONTO PARA ANDAR DE SKATE");
         put("PLAY SKATE 3", "JOGAR SKATE 3");
+        put("PLAY ONLINE (QUICK JOIN)", "JOGAR ONLINE (ENTRADA RÁPIDA)");
+        put("MULTIPLAYER SERVERS", "SERVIDORES MULTIPLAYER");
+        put("Touch button art: u/antideodorant on Reddit", "Arte dos botões de toque: u/antideodorant no Reddit");
+        put("TOUCH CONTROLS: AUTOMATIC", "CONTROLES DE TOQUE: AUTOMÁTICOS");
+        put("Touch controls", "Controles de toque");
+        put("Control size: %d%%", "Tamanho dos controles: %d%%");
+        put("Control size", "Tamanho dos controles");
+        put("Automatic: controller hides, screen touch shows", "Automático: controle físico oculta, toque na tela mostra");
+        put("Off: always hidden", "Desligado: sempre ocultos");
+        put("TOUCH CONTROLS: ON", "CONTROLES DE TOQUE: LIGADOS");
+        put("TOUCH CONTROLS: OFF", "CONTROLES DE TOQUE: DESLIGADOS");
+        put("Touch controls on. The on-screen pad appears when you play.",
+            "Controles de toque ligados. O painel na tela aparece quando você joga.");
+        put("Touch controls off. The screen stays clear for a physical controller.",
+            "Controles de toque desligados. A tela fica livre para um controle físico.");
         put("REPAIR OR REINSTALL", "REPARAR OU REINSTALAR");
         put("VIEW SETUP LOG", "VER REGISTRO DA INSTALAÇÃO");
         put("VIEW LAST SETUP LOG", "VER ÚLTIMO REGISTRO");

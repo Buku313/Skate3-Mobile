@@ -1,4 +1,5 @@
 #include "skate3_penguin_mod.h"
+#include "skate3_penguin_pose.h"
 
 #include <algorithm>
 #include <array>
@@ -201,6 +202,7 @@ bool LoadObj(const std::filesystem::path &path, Asset &out) {
     result = uint16_t(out.vertices.size() / 14);
     out.vertices.insert(out.vertices.end(), std::begin(packed),
                         std::end(packed));
+    out.obj_positions.push_back(uint32_t(pi));
     remap.emplace(key, result);
     return true;
   };
@@ -275,6 +277,71 @@ bool LoadTexture(const std::filesystem::path &path, Asset &out) {
   return true;
 }
 
+bool LoadAuthoredSkin(const std::filesystem::path &path, Asset &out) {
+  if (!std::filesystem::exists(path))
+    return true; // Existing OBJ-only mods retain their original auto-rig.
+  std::ifstream file(path);
+  std::string magic;
+  uint32_t joint_count = 0, position_count = 0;
+  if (!(file >> magic >> joint_count >> position_count) ||
+      (magic != "SKATE3_SKIN1" && magic != "SKATE3_SKIN2") ||
+      joint_count == 0 || joint_count > 256 ||
+      position_count == 0 || position_count > 65535) {
+    out.error = "invalid authored skin header: " + path.string();
+    return false;
+  }
+  out.skin_joints.resize(joint_count);
+  for (auto &joint : out.skin_joints) {
+    std::string name;
+    if (!(file >> name >> joint.role >> joint.rest[0] >> joint.rest[1] >> joint.rest[2]) ||
+        joint.role > 4 || !std::isfinite(joint.rest[0]) ||
+        !std::isfinite(joint.rest[1]) || !std::isfinite(joint.rest[2])) {
+      out.error = "invalid authored skin joint";
+      return false;
+    }
+  }
+  std::vector<Asset::SkinWeights> positions(position_count);
+  std::vector<uint8_t> controls;
+  for (auto &vertex : positions) {
+    if (magic == "SKATE3_SKIN2") {
+      uint32_t control;
+      if (!(file >> control) || control > 4) {
+        out.error = "invalid rigid component control";
+        return false;
+      }
+      controls.push_back(uint8_t(control));
+    }
+    float total = 0;
+    for (size_t k = 0; k < 8; ++k) {
+      uint32_t joint = 0;
+      if (!(file >> joint >> vertex.weights[k]) || joint >= joint_count ||
+          !std::isfinite(vertex.weights[k]) || vertex.weights[k] < 0) {
+        out.error = "invalid authored vertex weights";
+        return false;
+      }
+      vertex.joints[k] = uint8_t(joint);
+      total += vertex.weights[k];
+    }
+    if (!std::isfinite(total) || total < 0.0001f) {
+      out.error = "empty authored vertex weights";
+      return false;
+    }
+    for (float &weight : vertex.weights)
+      weight /= total;
+  }
+  for (uint32_t position : out.obj_positions) {
+    if (position >= positions.size()) {
+      out.error = "authored skin does not match OBJ positions";
+      return false;
+    }
+    out.skin_weights.push_back(positions[position]);
+    if (!controls.empty()) out.rigid_controls.push_back(controls[position]);
+  }
+  REXLOG_INFO("penguin-mod: loaded authored skin with {} joints / {} vertices",
+              joint_count, out.skin_weights.size());
+  return true;
+}
+
 Asset LoadAsset() {
   Asset result;
   std::string dir(REXCVAR_GET(skate3_penguin_mod_dir));
@@ -285,7 +352,8 @@ Asset LoadAsset() {
   result.source_dir = dir;
   const std::filesystem::path root(dir);
   if (!LoadObj(root / "base.obj", result) ||
-      !LoadTexture(root / "texture_diffuse.png", result)) {
+      !LoadTexture(root / "texture_diffuse.png", result) ||
+      !LoadAuthoredSkin(root / "base.skin", result)) {
     REXLOG_WARN("penguin-mod: disabled: {}", result.error);
     return result;
   }
@@ -436,46 +504,49 @@ const Asset *GetRiggedAsset() {
   std::vector<ObservedVertex> cloud;
   cloud.reserve(total_vertices);
   float worst_bone_match = 0.0f;
-  for (const auto &[mesh, observed] : g_skater_meshes) {
+  std::vector<Asset::BoneSource> bone_sources;
+  std::vector<uint32_t> player_meshes;
+  std::vector<uint32_t> mesh_order;
+  for (const auto &[mesh, observed] : g_skater_meshes) mesh_order.push_back(mesh);
+  std::sort(mesh_order.begin(), mesh_order.end());
+  for (uint32_t mesh : mesh_order) {
+    const auto &observed = g_skater_meshes.at(mesh);
     if (observed.palette_epoch != g_palette_epoch ||
-        observed.vertices.empty() || observed.bones.empty()) {
-      continue;
+        observed.vertices.empty() || observed.bones.size() < 12) continue;
+    float origin_distance = 0;
+    for (int axis = 0; axis < 3; ++axis) {
+      const float d = observed.bones[axis * 4 + 3] - canonical_bones[axis * 4 + 3];
+      origin_distance += d * d;
     }
+    // Family 2 is also used by NPC shoes. Never transfer a distant person's
+    // weights or hide that person when replacing the local outfit.
+    if (!std::isfinite(origin_distance) || origin_distance > 4.0f) continue;
     const size_t local_count = observed.bones.size() / 12;
-    std::vector<uint8_t> remap(local_count, 0);
-    for (size_t local = 0; local < local_count; ++local) {
-      // Palette slots are local even when two expanded palettes happen to
-      // contain the same number of bones. Match matrices from this one frame
-      // so a shoe's local ankle slot reaches the lower-body anchor's ankle.
-      float best_error = std::numeric_limits<float>::max();
-      size_t best_bone = 0;
-      const float *local_rows = observed.bones.data() + local * 12;
-      for (size_t candidate = 0; candidate < canonical_count; ++candidate) {
-        const float *canonical_rows = canonical_bones.data() + candidate * 12;
-        float error = 0.0f;
-        for (int r = 0; r < 12; ++r) {
-          const float delta = local_rows[r] - canonical_rows[r];
-          error += delta * delta;
-        }
-        if (error < best_error) {
-          best_error = error;
-          best_bone = candidate;
-        }
-      }
-      remap[local] = uint8_t(std::min<size_t>(best_bone, 255));
-      worst_bone_match = std::max(worst_bone_match, best_error);
-    }
-    for (ObservedVertex vertex : observed.vertices) {
-      uint32_t canonical_indices = 0;
+    std::vector<int> remap(local_count, -1);
+    for (const auto &vertex : observed.vertices) {
       for (int k = 0; k < 4; ++k) {
+        if (uint8_t(vertex.weights >> (8 * k)) == 0) continue;
         const uint8_t local = uint8_t(vertex.indices >> (8 * k));
-        const uint8_t canonical = local < remap.size() ? remap[local] : 0;
-        canonical_indices |= uint32_t(canonical) << (8 * k);
+        if (local >= local_count) return nullptr;
+        if (remap[local] >= 0) continue;
+        if (bone_sources.size() >= 256) return nullptr;
+        remap[local] = int(bone_sources.size());
+        bone_sources.push_back({mesh, local});
       }
-      vertex.indices = canonical_indices;
+    }
+    player_meshes.push_back(mesh);
+    for (ObservedVertex vertex : observed.vertices) {
+      uint32_t indices = 0;
+      for (int k = 0; k < 4; ++k) {
+        if (uint8_t(vertex.weights >> (8 * k)) == 0) continue;
+        const uint8_t local = uint8_t(vertex.indices >> (8 * k));
+        indices |= uint32_t(remap[local]) << (8 * k);
+      }
+      vertex.indices = indices;
       cloud.push_back(vertex);
     }
   }
+  if (player_meshes.size() < 3 || cloud.size() < 1200) return nullptr;
   float src_min[3] = {std::numeric_limits<float>::max(),
                       std::numeric_limits<float>::max(),
                       std::numeric_limits<float>::max()};
@@ -510,22 +581,28 @@ const Asset *GetRiggedAsset() {
 
   auto rigged = std::make_unique<Asset>(source);
   rigged->anchor_mesh = canonical_it->first;
+  rigged->bone_sources = std::move(bone_sources);
+  rigged->player_meshes = std::move(player_meshes);
   const float penguin_span[3] = {source.bbox_max[0] - source.bbox_min[0],
                                  source.bbox_max[1] - source.bbox_min[1],
                                  source.bbox_max[2] - source.bbox_min[2]};
   const float lateral_scale = src_span[0] / std::max(penguin_span[0], 0.001f);
+  const bool authored = !source.skin_weights.empty();
+  const float authored_scale = src_span[1] / std::max(penguin_span[1], 0.001f);
   const float map_scale[3] = {
-      lateral_scale, src_span[1] / std::max(penguin_span[1], 0.001f),
+      authored ? authored_scale : lateral_scale, authored_scale,
       // Preserve the mascot's authored round cross-section. The human body
       // cloud is naturally much thinner front-to-back than it is wide; using
       // that depth directly made the penguin look paper-flat once the long
       // skateboard deck was correctly excluded from calibration.
-      lateral_scale};
+      authored ? authored_scale : lateral_scale};
   const float src_center_z = 0.5f * (src_min[2] + src_max[2]);
-  const float fit_min[3] = {src_min[0], src_min[1],
+  const float fit_min[3] = {authored ? 0.5f * (src_min[0] + src_max[0] -
+                                               penguin_span[0] * map_scale[0])
+                                      : src_min[0], src_min[1],
                             src_center_z -
                                 0.5f * penguin_span[2] * map_scale[2]};
-  float fit_max[3] = {src_max[0], src_max[1],
+  float fit_max[3] = {fit_min[0] + penguin_span[0] * map_scale[0], src_max[1],
                       src_center_z + 0.5f * penguin_span[2] * map_scale[2]};
 
   // Resolve a compact mascot skeleton from the original outfit. The first
@@ -595,7 +672,9 @@ const Asset *GetRiggedAsset() {
       influence_total(arm_influence[1]) <= 0.0f || foot_bone[0] == body_bone ||
       foot_bone[1] == body_bone || foot_bone[0] == foot_bone[1] ||
       arm_bone[0] == body_bone || arm_bone[1] == body_bone ||
-      arm_bone[0] == arm_bone[1];
+      arm_bone[0] == arm_bone[1] ||
+      arm_bone[0] == foot_bone[0] || arm_bone[0] == foot_bone[1] ||
+      arm_bone[1] == foot_bone[0] || arm_bone[1] == foot_bone[1];
   if (collapsed) {
     static uint32_t rejected = 0;
     if (rejected < 8 || (rejected & 255u) == 0) {
@@ -610,6 +689,51 @@ const Asset *GetRiggedAsset() {
     return nullptr;
   }
 
+  // Retarget the authored skeleton by anatomical joint, not by vertex color
+  // or proximity. Disconnected hands, feet and facial pieces keep the weights
+  // assigned in the GLB, and never acquire artificial shoulder/leg bridges.
+  std::vector<uint8_t> authored_bones(source.skin_joints.size(), body_bone);
+  for (size_t j = 0; j < source.skin_joints.size(); ++j) {
+    const auto &joint = source.skin_joints[j];
+    const int side = joint.rest[0] < 0 ? 0 : 1;
+    if (joint.role == 4) {
+      authored_bones[j] = foot_bone[side];
+      continue;
+    }
+    float target_x = 0.0f;
+    float target_y = std::clamp((joint.rest[1] - source.bbox_min[1]) /
+                                    penguin_span[1], 0.38f, 0.78f);
+    if (joint.role == 1) target_y = 0.94f;
+    if (joint.role == 2 || joint.role == 3) {
+      target_x = (side == 0 ? -1.0f : 1.0f) *
+                 (joint.role == 3 ? 0.98f : 0.76f);
+      target_y = 0.66f;
+    }
+    float best = std::numeric_limits<float>::max();
+    const ObservedVertex *nearest = nullptr;
+    for (const auto &sample : cloud) {
+      const float x = (sample.p[0] - src_center_x) / src_half_x;
+      const float y = (sample.p[1] - src_min[1]) / src_span[1];
+      if (joint.role >= 2 && (y < 0.48f || y > 0.90f)) continue;
+      if (joint.role < 2 && std::fabs(x) > 0.32f) continue;
+      const float dx = x - target_x, dy = y - target_y;
+      const float distance = dx * dx + 2.0f * dy * dy;
+      if (distance < best) { best = distance; nearest = &sample; }
+    }
+    if (nearest) {
+      uint8_t strongest = 0;
+      for (int k = 0; k < 4; ++k) {
+        const uint8_t weight = uint8_t(nearest->weights >> (k * 8));
+        if (weight > strongest) {
+          strongest = weight;
+          authored_bones[j] = uint8_t(nearest->indices >> (k * 8));
+        }
+      }
+    }
+  }
+
+  rigged->control_bones = {body_bone, arm_bone[0], arm_bone[1],
+                           foot_bone[0], foot_bone[1]};
   // Fit the penguin to the skater's bind box for correct joint pivots. The
   // final 0.62 mascot scale is applied to the live bone output later.
   const size_t output_vertices = rigged->vertices.size() / 14;
@@ -631,6 +755,46 @@ const Asset *GetRiggedAsset() {
       v[9] = nx / nl;
       v[10] = ny / nl;
       v[11] = nz / nl;
+    }
+
+    if (!source.rigid_controls.empty()) {
+      const uint8_t bones[5] = {body_bone, arm_bone[0], arm_bone[1],
+                                 foot_bone[0], foot_bone[1]};
+      // Each disconnected piece gets one affine transform. No vertex can
+      // pull the face, belly, or the other end of a floating hand toward a
+      // different human joint during a grab, flip or bail.
+      const uint32_t weight = 255u;
+      const uint32_t bone = bones[source.rigid_controls[i]];
+      std::memcpy(v + 7, &weight, sizeof(weight));
+      std::memcpy(v + 8, &bone, sizeof(bone));
+      continue;
+    }
+    if (authored) {
+      std::array<float, 256> blended{};
+      const auto &skin = source.skin_weights[i];
+      for (size_t k = 0; k < 8; ++k)
+        blended[authored_bones[skin.joints[k]]] += skin.weights[k];
+      std::array<uint8_t, 4> out_bones{};
+      std::array<float, 4> out_values{};
+      for (size_t k = 0; k < 4; ++k) {
+        const auto best = std::max_element(blended.begin(), blended.end());
+        out_bones[k] = uint8_t(std::distance(blended.begin(), best));
+        out_values[k] = *best;
+        *best = 0.0f;
+      }
+      float total = 0;
+      for (float w : out_values) total += w;
+      uint32_t packed_weights = 0, packed_bones = 0, used = 0;
+      for (size_t k = 0; k < 4; ++k) {
+        const uint32_t q = k == 3 ? 255u - used :
+            std::min(255u - used, uint32_t(std::lround(out_values[k] * 255.0f / total)));
+        used += q;
+        packed_weights |= q << (8 * k);
+        packed_bones |= uint32_t(out_bones[k]) << (8 * k);
+      }
+      std::memcpy(v + 7, &packed_weights, sizeof(packed_weights));
+      std::memcpy(v + 8, &packed_bones, sizeof(packed_bones));
+      continue; // Keep the authored face; old color-based relief is not used.
     }
 
     const float px = (model[0] - source.bbox_min[0]) / penguin_span[0];
@@ -749,7 +913,7 @@ const Asset *GetRiggedAsset() {
     std::memcpy(v + 7, &packed_weights, sizeof(packed_weights));
     std::memcpy(v + 8, &packed_bones, sizeof(packed_bones));
   }
-  fit_max[2] += 0.045f;
+  if (!authored) fit_max[2] += 0.045f;
   std::copy(std::begin(fit_min), std::end(fit_min),
             std::begin(rigged->bbox_min));
   std::copy(std::begin(fit_max), std::end(fit_max),
@@ -771,6 +935,19 @@ const Asset *GetRiggedAsset() {
       rigged->sole[side].weights = v.weights;
       rigged->sole[side].indices = v.indices;
     }
+  }
+
+  if (!rigged->rigid_controls.empty()) {
+    std::array<uint32_t, 5> counts{};
+    for (size_t i = 0; i < output_vertices; ++i) {
+      const uint8_t part = rigged->rigid_controls[i];
+      ++counts[part];
+      for (int axis = 0; axis < 3; ++axis)
+        rigged->control_centers[part][axis] += rigged->vertices[i * 14 + axis];
+    }
+    for (size_t part = 0; part < counts.size(); ++part)
+      if (counts[part])
+        for (float &value : rigged->control_centers[part]) value /= counts[part];
   }
 
   REXLOG_INFO(
@@ -815,6 +992,15 @@ void ApplyToFrame(native_scene::FrameScene &scene) {
   }
   if (anchor == nullptr)
     return;
+  if (!asset.rigid_controls.empty() && anchor->mesh != asset.anchor_mesh) {
+    // Bone numbers belong to the calibrated outfit piece, not every mesh
+    // with a large palette. A different palette during a trick/bail would
+    // attach a hand or the whole torso to an unrelated joint.
+    static uint32_t missing_anchor = 0;
+    if (missing_anchor++ < 4)
+      REXLOG_WARN("penguin-mod: waiting for calibrated palette {:08X}", asset.anchor_mesh);
+    return;
+  }
 
   // One-shot replacement audit. Skateboard surfaces and tiny facial
   // accessories both use character materials, so family alone is not a
@@ -846,6 +1032,18 @@ void ApplyToFrame(native_scene::FrameScene &scene) {
   }
 
   native_scene::DrawItem penguin = *anchor;
+  if (!asset.bone_sources.empty()) {
+    penguin.bones.resize(asset.bone_sources.size() * 12);
+    for (size_t i = 0; i < asset.bone_sources.size(); ++i) {
+      const auto &source = asset.bone_sources[i];
+      const auto live = std::find_if(scene.items.begin(), scene.items.end(),
+          [&](const native_scene::DrawItem &item) { return item.mesh == source.mesh; });
+      if (live == scene.items.end() || size_t(source.bone) * 12 + 12 > live->bones.size())
+        return; // Never substitute another garment's palette during a gap.
+      std::copy_n(live->bones.data() + size_t(source.bone) * 12, 12,
+                  penguin.bones.data() + i * 12);
+    }
+  }
   // The transferred mesh occupies the original skater's bind space so every
   // limb rotates around the correct authored joint. Shrink the final skinned
   // result around the live midpoint of both soles instead: feet stay flush on
@@ -888,6 +1086,27 @@ void ApplyToFrame(native_scene::FrameScene &scene) {
     scale_origin[1] = penguin.bones[7];
     scale_origin[2] = penguin.bones[11];
   }
+  if (!asset.rigid_controls.empty() && have_left && have_right) {
+    static pose::State motion;
+    static auto last_pose = std::chrono::steady_clock::time_point{};
+    static uint32_t pose_anchor = 0;
+    const auto now = std::chrono::steady_clock::now();
+    if (pose_anchor != asset.anchor_mesh) motion.ready = false;
+    const float elapsed = last_pose.time_since_epoch().count() == 0
+                              ? 1.0f
+                              : std::chrono::duration<float>(now - last_pose).count();
+    pose::Rig controls;
+    controls.bones = asset.control_bones;
+    controls.centers = asset.control_centers;
+    controls.torso_gap = .22f; // About 14 cm after the default mascot scale.
+    for (int axis = 0; axis < 3; ++axis)
+      controls.rest_sole_midpoint[axis] =
+          0.5f * (asset.sole[0].p[axis] + asset.sole[1].p[axis]);
+    pose::Update(penguin.bones, controls,
+                 {scale_origin[0], scale_origin[1], scale_origin[2]}, elapsed, motion);
+    last_pose = now;
+    pose_anchor = asset.anchor_mesh;
+  }
   const float mascot_scale = float(REXCVAR_GET(skate3_penguin_scale));
   const float board_offset = float(REXCVAR_GET(skate3_penguin_board_offset));
   for (size_t bone = 0; bone + 11 < penguin.bones.size(); bone += 12) {
@@ -928,9 +1147,10 @@ void ApplyToFrame(native_scene::FrameScene &scene) {
             std::begin(penguin.bbox_max));
   penguin.draws = {{4, 0, 0, uint32_t(asset.indices.size())}};
 
+  const std::array<float, 3> player_origin = {anchor->bones[3], anchor->bones[7], anchor->bones[11]};
   scene.items.erase(
       std::remove_if(scene.items.begin(), scene.items.end(),
-                     [](const native_scene::DrawItem &item) {
+                     [&](const native_scene::DrawItem &item) {
                        // Family 2 is CAC skin/face/clothes; family 4 is the
                        // CAC-only hair pass. Keeping family 4 leaves the
                        // original skater's hair floating behind the penguin.
@@ -938,11 +1158,15 @@ void ApplyToFrame(native_scene::FrameScene &scene) {
                        // long planar mesh explicitly. Eyes/teeth instead use
                        // family 1 and are removed by their compact high bind
                        // bounds; trucks/wheels remain below that region.
-                       if ((item.char_family == 2 || item.char_family == 4) &&
-                           !IsSkateboardDeck(item)) {
-                         return true;
+                       if (std::find(asset.player_meshes.begin(), asset.player_meshes.end(),
+                                     item.mesh) != asset.player_meshes.end()) return true;
+                       if (!IsOriginalFaceFragment(item) || item.bones.size() < 12) return false;
+                       float distance = 0;
+                       for (int axis = 0; axis < 3; ++axis) {
+                         const float d = item.bones[axis * 4 + 3] - player_origin[axis];
+                         distance += d * d;
                        }
-                       return IsOriginalFaceFragment(item);
+                       return distance < 4.0f;
                      }),
       scene.items.end());
   scene.items.push_back(std::move(penguin));

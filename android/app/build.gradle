@@ -44,7 +44,7 @@ android {
         review {
             initWith debug
             applicationIdSuffix ".pr123"
-            versionNameSuffix "-review"
+            versionNameSuffix "-review-fullmap9"
             resValue "string", "app_name", "Skate 3 Review"
             signingConfig signingConfigs.debug
             matchingFallbacks = ["debug"]

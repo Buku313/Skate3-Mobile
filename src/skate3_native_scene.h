@@ -293,6 +293,7 @@ struct DrawItem {
   // addresses and pages fill in after the mesh is first submitted, so cached
   // GPU copies must be revalidated against this every frame.
   uint64_t fingerprint;
+  uint64_t network_asset_hash = 0; // Content identity excludes guest allocation addresses.
   float world[16];    // row-vector convention, translation in row 3
   float bbox_min[3];  // mesh-local bounds, for decode validation
   float bbox_max[3];

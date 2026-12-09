@@ -4626,10 +4626,10 @@ bool EnsureOutputSizedTargets(const NativeGuestOutputRenderContext& context) {
   // The RG406V profile retains its 288-line low-power budget (384x288 at
   // 4:3); the high-end profile renders at the full 720-line output
   // (960x720 at 4:3).
-  const bool high_end_profile =
-      std::clamp(REXCVAR_GET(skate3_android_quality_profile), 0, 1) == 1;
-  const uint32_t width_cap = high_end_profile ? 1280u : 512u;
-  const uint32_t height_cap = high_end_profile ? 720u : 288u;
+  const int profile = std::clamp(REXCVAR_GET(skate3_android_quality_profile), 0, 2);
+  // Balanced keeps normal materials and menu capture while reducing fill cost.
+  const uint32_t width_cap = profile == 1 ? 1280u : profile == 2 ? 640u : 512u;
+  const uint32_t height_cap = profile == 1 ? 720u : profile == 2 ? 360u : 288u;
   uint32_t height = std::min(context.guest_output_height, height_cap);
   uint32_t width = uint32_t((uint64_t(height) * context.guest_output_width +
                              context.guest_output_height / 2) /
@@ -8870,18 +8870,12 @@ bool RenderScene(const NativeGuestOutputRenderContext& context, void* /*user_dat
     cmd->SetRenderTargets(scene_color, nullptr);
   }
 
-  nrhi::Viewport viewport{0.0f, 0.0f,
-                          float(handheld_on ? g_r.handheld_width
-                                            : context.guest_output_width),
-                          float(handheld_on ? g_r.handheld_height
-                                            : context.guest_output_height),
-                          0.0f, 1.0f};
+  // All scene targets (classic, HDR and MSAA) share the sized depth plane.
+  // Using output dimensions with a smaller HDR target crops its projection.
+  nrhi::Viewport viewport{0.0f, 0.0f, float(g_r.depth_width),
+                          float(g_r.depth_height), 0.0f, 1.0f};
   cmd->SetViewport(viewport);
-  nrhi::Rect scissor{0, 0,
-                     int32_t(handheld_on ? g_r.handheld_width
-                                         : context.guest_output_width),
-                     int32_t(handheld_on ? g_r.handheld_height
-                                         : context.guest_output_height)};
+  nrhi::Rect scissor{0, 0, int32_t(g_r.depth_width), int32_t(g_r.depth_height)};
   cmd->SetScissor(scissor);
   cmd->SetBindingLayout(g_r.layout);
   cmd->SetPipeline(use_depth ? g_r.pso : g_r.pso_nodepth);
@@ -11578,6 +11572,12 @@ bool RenderScene(const NativeGuestOutputRenderContext& context, void* /*user_dat
   // classic path.
   cmd->ProfileRegion(nrhi::ProfileStage::kBloom);
   if (hdr_on) {
+    // Tonemapping samples the complete scene in normalized coordinates and
+    // writes the full output. Later blur, menus and HUD use this same viewport.
+    viewport = nrhi::Viewport{0.0f, 0.0f, float(context.guest_output_width),
+                              float(context.guest_output_height), 0.0f, 1.0f};
+    scissor = nrhi::Rect{0, 0, int32_t(context.guest_output_width),
+                         int32_t(context.guest_output_height)};
     ApplyHdrPost(context, cmd, viewport, scissor, loading_native,
                  frame_number);
     post_ran = true;

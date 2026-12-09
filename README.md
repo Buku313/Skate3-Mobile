@@ -298,6 +298,17 @@ tested it on the Retroid Pocket 6 in [PR #123](https://github.com/Buku313/Skate3
 Thank you both. Source provenance and test details are in
 [the integration notes](docs/RP6_INTEGRATION.md).
 
+### Touch controls
+
+[u/antideodorant on Reddit](https://www.reddit.com/user/antideodorant/) supplied
+the new touch button artwork. Transparent vector traces preserve the original
+designs. [Source artwork and attribution](artwork/touch/README.md).
+
+[weeeeeeeeees1](https://github.com/weeeeeeeeees1) contributed the launcher
+touch-controls switch in [PR #440](https://github.com/Buku313/Skate3-Mobile/pull/440).
+Its touch changes are included in the review branch; the separate restart
+changes have not been included.
+
 ### Buku313 / Antonio Seevers
 
 This fork contains the Android ARM64 port, SDL Android integration, RG406V

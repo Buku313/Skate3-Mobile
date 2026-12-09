@@ -60,7 +60,7 @@
 
          An example Java class can be found in README-android.md
     -->
-    <application android:label="@string/app_name"
+    <application android:usesCleartextTraffic="true" android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:appCategory="game"
         android:allowBackup="true"
@@ -93,6 +93,9 @@
             android:preferMinimalPostProcessing="true"
             android:exported="false" />
 
+        <activity android:name="chat.buku.skate3.ServerBrowserActivity"
+            android:screenOrientation="sensorLandscape" android:exported="false" />
+
         <activity android:name="chat.buku.skate3.ModSubmissionActivity"
             android:screenOrientation="sensorLandscape"
             android:exported="false" />
@@ -101,7 +104,7 @@
             android:label="@string/app_name"
             android:screenOrientation="sensorLandscape"
             android:alwaysRetainTaskState="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true"
             android:exported="true"

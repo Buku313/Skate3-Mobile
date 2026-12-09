@@ -9,6 +9,7 @@
 #include "skate3_fov.h"
 #include "skate3_iso_installer.h"
 #include "skate3_mp.h"
+#include "skate3_fullmap.h"
 #include "skate3_native_render.h"
 #include "skate3_native_scene.h"
 #include "skate3_screenshot.h"
@@ -127,8 +128,8 @@ REXCVAR_DEFINE_INT32(
     skate3_android_quality_profile, 0, "Skate 3",
     "Android device profile: 0 = RG406V / Performance (288p and aggressive "
     "scene cuts), 1 = High-End / Quality (720p and the full native material "
-    "pipeline). Applied after restart.")
-    .range(0, 1)
+    "pipeline), 2 = Balanced (360p with regular materials). Applied after restart.")
+    .range(0, 2)
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 #endif
 
@@ -644,7 +645,7 @@ void Skate3BaseApp::OnConfigurePaths(rex::PathConfig& paths) {
       {"show_fps_counter", "true"},
   };
   const int32_t android_profile =
-      std::clamp(rex::cvar::Query<int32_t>("skate3_android_quality_profile"), 0, 1);
+      std::clamp(rex::cvar::Query<int32_t>("skate3_android_quality_profile"), 0, 2);
   const auto apply_profile = [](const auto& profile) {
     for (const auto& [name, value] : profile) {
       rex::cvar::SetFlagByName(std::string(name), std::string(value));
@@ -657,7 +658,13 @@ void Skate3BaseApp::OnConfigurePaths(rex::PathConfig& paths) {
         "world/LOD, simplified materials)");
   } else {
     rex::cvar::SetFlagByName("skate3_native_render_scene_handheld_potato", "false");
-    REXLOG_INFO("Android device profile: High-End / Quality (1280x720, regular materials, saved settings)");
+    if (android_profile == 2) {
+      // Keep the existing HDR/material path and upscale only its scene plane.
+      // Avoid multisample cost on this lower-power preset.
+      rex::cvar::SetFlagByName("skate3_native_render_scene_msaa", "1");
+    }
+    REXLOG_INFO("Android device profile: {} (regular materials, saved settings)",
+                android_profile == 2 ? "Balanced / 360p" : "High-End / Quality / 720p");
   }
 #endif
   Skate3InitializeFieldOfViewOverride();
@@ -897,6 +904,7 @@ void Skate3BaseApp::OnPostSetup() {
 #endif
   skate3::shader_disasm::RunIfRequested();
   skate3::mp::Start();
+  skate3::fullmap::Start();
   ApplySelectedProfileToRuntime();
   // Reapply the saved display shape after the graphics runtime is fully set
   // up. On Android this is the first point where the native guest-output
@@ -973,6 +981,7 @@ void Skate3BaseApp::OnPostSetup() {
 }
 
 void Skate3BaseApp::OnShutdown() {
+  skate3::fullmap::Stop();
   rex::ui::UnregisterBind("bind_skate3_menu");
   rex::ui::UnregisterBind("bind_skate3_menu_alt");
   rex::ui::UnregisterBind("bind_skate3_save_draw_fingerprints");

@@ -10,7 +10,7 @@ From the app repository root on macOS or Linux:
 python3 tests/rp6/run_checks.py
 ```
 
-Requirements: Python 3.9+, a C++20 Clang compiler with AddressSanitizer and
+Requirements: Python 3.9+, JDK 17 (optionally set `JAVA_HOME`), a C++20 Clang compiler with AddressSanitizer and
 UndefinedBehaviorSanitizer, and the matching runtime checkout under
 `third_party/rexglue-sdk`. The startup reproduction also reads the pre-fix runtime
 commit `004344c6f4e0f265a1492ca292b484bb530f09ff` from Git history; use a full
@@ -37,6 +37,7 @@ FFmpeg, and an attached device are not required for these host checks.
 | shaders | Checks all 75 shipped shader variants against five production binding layouts and a too-small device limit | Vulkan calls are mocked; no on-GPU rendering |
 | io | Short reads/writes, interruption, EOF, partial errors, bounded retries | POSIX calls return scripted results |
 | guest-guards | Preserved guest arguments/returns, balanced unlock, bounded lock contention, null-system bypass | Guest calls are stubbed; does not prove all game queue races are eliminated |
+| touch | Production touch preferences, multitouch, combined and individual triggers, stick clamp, release paths, ten icons across 16 size/density pairs | Android APIs and drawable drawing are test doubles; no real View dispatch, platform rasterization or controller hotplug |
 
 The scripts extract methods by signature so they exercise the current source
 rather than a copied implementation. A changed signature or harness adapter can
@@ -45,3 +46,12 @@ on macOS with host AddressSanitizer and UndefinedBehaviorSanitizer.
 
 The combined APK still requires device testing. See
 [the integration and test record](../../docs/RP6_INTEGRATION.md).
+
+For a touch-only review build, verify that native libraries and bundled mods
+are byte-identical to the downloaded reference release:
+
+```sh
+python3 tests/rp6/check-touch-apk.py reference.apk android/app/build/outputs/apk/review/app-review.apk
+```
+
+The device checklist is in [the touch review notes](../../docs/TOUCH_REVIEW.md).

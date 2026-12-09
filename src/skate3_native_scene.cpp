@@ -6,6 +6,7 @@
 
 #include "skate3_native_scene.h"
 #include "skate3_penguin_mod.h"
+#include "skate3_fullmap.h"
 
 #include "generated/skate3_init.h"
 
@@ -2153,6 +2154,9 @@ bool GuestRangeReadable(uint8_t* base, uint32_t addr, uint32_t size) {
 // be committed yet; the failure defers the mesh instead of faulting the
 // thread. Returns false when the payload is unreadable.
 bool ComputeItemFingerprint(uint8_t* base, DrawItem& item) {
+  uint64_t content=1469598103934665603ull;
+  const auto content_mix=[&](uint64_t value){content=(content^value)*1099511628211ull;};
+  content_mix(item.vb_bytes);content_mix(item.ib_count);content_mix(item.stride);
   uint64_t h = 1469598103934665603ull;
   const auto mix = [&h](uint64_t v) {
     h = (h ^ v) * 1099511628211ull;
@@ -2172,9 +2176,11 @@ bool ComputeItemFingerprint(uint8_t* base, DrawItem& item) {
       }
       mix(vq);
       mix(iq);
+      content_mix(vq);content_mix(iq);
     }
   }
   item.fingerprint = h;
+  item.network_asset_hash=content;
   return true;
 }
 
@@ -9952,7 +9958,9 @@ void BuildFrameScene(uint8_t* base, const SubmitRecord* records, size_t count) {
         // store shadow-bank state as the good copy.
         if (t.frame != 0 && gap <= 2 && !t.item.caster_bank) {
           item = t.item;
-          t.frame = s_pub_frame;
+          // Keep the age of the last real main-view capture. Advancing it
+          // here lets shadow-only frames renew this cached pose forever,
+          // leaving a moving skater at the old position.
           static std::atomic<uint64_t> s_bank_swaps{0};
           const uint64_t n = s_bank_swaps.fetch_add(1, std::memory_order_relaxed);
           if (n < 8 || (n & 255u) == 0) {
@@ -10857,6 +10865,7 @@ void BuildFrameScene(uint8_t* base, const SubmitRecord* records, size_t count) {
   // Host-owned playable-character mods run after every capture/rescue pass,
   // so none of the original CAC pieces can be reintroduced later this frame.
   skate3::penguin_mod::ApplyToFrame(scene);
+  skate3::fullmap::OnFrame(scene);
 
   // Apply the native output aspect after every camera override (smoothing,
   // synthetic pan, freecam), so it survives their view_proj/proj rewrites.

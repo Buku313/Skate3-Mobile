@@ -21,6 +21,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -71,9 +72,12 @@ public class LauncherActivity extends Activity {
     private ProgressBar progressBar;
     private Button languageButton;
     private Button primaryButton;
+    private Button quickOnlineButton;
     private Button characterButton;
+    private Button serversButton;
     private Button submitModButton;
     private Button gpuDriverButton;
+    private Button touchControlsButton;
     private Button secondaryButton;
     private Button tertiaryButton;
     private Button updateButton;
@@ -188,15 +192,21 @@ public class LauncherActivity extends Activity {
         content.addView(progressBar, matchFixed(dp(10), dp(18)));
 
         primaryButton = actionButton(true);
+        quickOnlineButton = actionButton(false);
         characterButton = actionButton(false);
+        serversButton = actionButton(false);
         submitModButton = actionButton(false);
         gpuDriverButton = actionButton(false);
+        touchControlsButton = actionButton(false);
         secondaryButton = actionButton(false);
         tertiaryButton = actionButton(false);
         updateButton = actionButton(false);
         reportButton = actionButton(false);
         content.addView(primaryButton, matchFixed(dp(58), dp(10)));
+        content.addView(quickOnlineButton, matchFixed(dp(56), dp(10)));
+        content.addView(serversButton, matchFixed(dp(54), dp(10)));
         content.addView(characterButton, matchFixed(dp(54), dp(10)));
+        content.addView(touchControlsButton, matchFixed(dp(54), dp(10)));
         content.addView(submitModButton, matchFixed(dp(54), dp(10)));
         setButton(submitModButton, "SUBMIT A MOD", view -> openModSubmission(), false);
         content.addView(secondaryButton, matchFixed(dp(54), dp(10)));
@@ -214,6 +224,11 @@ public class LauncherActivity extends Activity {
         requirements.setGravity(Gravity.CENTER);
         requirements.setLineSpacing(0, 1.1f);
         content.addView(requirements, matchWrap(dp(18)));
+
+        TextView touchCredit = text("Touch button art: u/antideodorant on Reddit", 12,
+                                    Color.rgb(125, 125, 132));
+        touchCredit.setGravity(Gravity.CENTER);
+        content.addView(touchCredit, matchWrap(dp(10)));
 
         setContentView(scroll);
     }
@@ -243,6 +258,9 @@ public class LauncherActivity extends Activity {
         }
         setButtonsEnabled(true);
         progressBar.setVisibility(View.GONE);
+        hide(touchControlsButton);
+        hide(quickOnlineButton);
+        hide(serversButton);
         String unsupported = compatibilityProblem();
         if (unsupported != null) {
             setLocalizedText(statusText, "DEVICE NOT SUPPORTED");
@@ -263,7 +281,11 @@ public class LauncherActivity extends Activity {
             setLocalizedText(statusText, "READY TO SKATE");
             setLocalizedText(detailText, Build.MODEL + "\nGame files: " + activeGame.getAbsolutePath());
             setButton(primaryButton, "PLAY SKATE 3", view -> launchGame(), true);
+            setButton(quickOnlineButton, "PLAY ONLINE (QUICK JOIN)", view -> FullMapLaunch.quickPlay(this), false);
+            quickOnlineButton.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(34, 118, 92)));
             configureSeiyuInstallButton(activeGame);
+            setButton(serversButton, "MULTIPLAYER SERVERS", view -> startActivity(new Intent(this, ServerBrowserActivity.class)), false);
+            configureTouchControlsButton();
             configureAdvancedButton();
             if (scopedReady) {
                 setButton(secondaryButton, "REPAIR OR REINSTALL", view -> confirmReinstall(), false);
@@ -682,6 +704,48 @@ public class LauncherActivity extends Activity {
                                     cleanMessage(exception), exception);
             }
         });
+    }
+
+    private void configureTouchControlsButton() {
+        boolean enabled = TouchControllerView.isEnabled(this);
+        String label = enabled ? "TOUCH CONTROLS: AUTOMATIC" : "TOUCH CONTROLS: OFF";
+        setButton(touchControlsButton, label, view -> toggleTouchControls(), false);
+    }
+
+    private void toggleTouchControls() {
+        final int[] mode = {TouchControllerView.isEnabled(this) ? 0 : 1};
+        LinearLayout settings = new LinearLayout(this);
+        settings.setOrientation(LinearLayout.VERTICAL);
+        settings.setPadding(dp(24), dp(12), dp(24), dp(12));
+        TextView sizeLabel = new TextView(this);
+        SeekBar size = new SeekBar(this);
+        size.setMax(60);
+        size.setProgress(TouchControllerView.sizePercent(this) - 70);
+        sizeLabel.setText(String.format(Locale.getDefault(), localize("Control size: %d%%"), size.getProgress() + 70));
+        size.setContentDescription(localize("Control size"));
+        size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                sizeLabel.setText(String.format(Locale.getDefault(), localize("Control size: %d%%"), progress + 70));
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        settings.addView(sizeLabel);
+        settings.addView(size);
+        new AlertDialog.Builder(this)
+            .setTitle(localize("Touch controls"))
+            .setSingleChoiceItems(new String[] {
+                localize("Automatic: controller hides, screen touch shows"),
+                localize("Off: always hidden")}, mode[0], (dialog, which) -> mode[0] = which)
+            .setView(settings)
+            .setPositiveButton(localize("Save"), (dialog, which) -> {
+                TouchControllerView.setEnabled(this, mode[0] == 0);
+                TouchControllerView.setSizePercent(this, size.getProgress() + 70);
+                setButton(serversButton, "MULTIPLAYER SERVERS", view -> startActivity(new Intent(this, ServerBrowserActivity.class)), false);
+            configureTouchControlsButton();
+            })
+            .setNegativeButton(localize("Cancel"), null)
+            .show();
     }
 
     private void configureAdvancedButton() {
@@ -1402,9 +1466,12 @@ public class LauncherActivity extends Activity {
     private void setButtonsEnabled(boolean enabled) {
         languageButton.setEnabled(enabled);
         primaryButton.setEnabled(enabled);
+        quickOnlineButton.setEnabled(enabled);
         characterButton.setEnabled(enabled);
+        serversButton.setEnabled(enabled);
         submitModButton.setEnabled(enabled);
         gpuDriverButton.setEnabled(enabled);
+        touchControlsButton.setEnabled(enabled);
         secondaryButton.setEnabled(enabled);
         tertiaryButton.setEnabled(enabled);
         updateButton.setEnabled(enabled && !checkingUpdate);
